@@ -17,7 +17,7 @@ Normally you use iperf3 in a **terminal** and remember flags like `-c`, `-p`, `-
 | Without this app | With this app |
 |------------------|---------------|
 | Open a terminal, type long commands | Pick a **region** and a **preset**, click **Run** |
-| Look up which **public test servers** exist and which **ports** they use | Presets include known public hosts (use politely) |
+| Look up which **public test servers** exist and which **ports** they use | Presets include 130+ public hosts from [iperf3serverlist.net](https://iperf3serverlist.net), and **Update list** fetches the latest (use politely) |
 | Copy errors from a black window | **Results** stay in one scrollable window |
 | Install **iperf3** yourself (Windows: winget / download; Linux: package manager) | **Windows:** **Fetch iperf3** can download a build next to the app. **Linux:** install `iperf3` once with `apt`/`dnf`/… |
 | Advanced users still want **every** iperf3 option | **Manual** mode: paste the **same arguments** you would use on the command line |
@@ -104,7 +104,7 @@ Requires **`dpkg-deb`**: `sudo apt install dpkg-dev`.
 
 ### CI / GitHub Releases
 
-Pushing a **git tag** like `v1.1.2` runs [`.github/workflows/build-linux.yml`](.github/workflows/build-linux.yml) on **Ubuntu** and uploads an artifact containing **`iperf3-gui`** and **`iperf3-gui_*_amd64.deb`** for your GitHub Release (alongside Windows `.exe` / `.msi`).
+Pushing a **git tag** like `v1.2.0` runs [`.github/workflows/build-linux.yml`](.github/workflows/build-linux.yml) on **Ubuntu** and uploads an artifact containing **`iperf3-gui`** and **`iperf3-gui_*_amd64.deb`** for your GitHub Release (alongside Windows `.exe` / `.msi`).
 
 ---
 

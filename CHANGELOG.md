@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0 — 2026-12-26
+
+### Added
+- **Current public server list**: 138 servers in six regions (was 33, of which 19 no longer answered), from [iperf3serverlist.net](https://iperf3serverlist.net). Africa and Oceania are new regions.
+- **Update list** button: downloads the live list and remembers it for the next start.
+- Server hints show the port range, link speed, and whether UDP and IPv6 are listed.
+- `tools/update_server_list.py` regenerates the built-in list before a release.
+
+### Changed
+- **Fetch iperf3** now downloads iperf3 3.22.2 (was 3.20) and checks its SHA-256.
+- Port rotation also moves on when a port is closed, and stops after 10 ports.
+- The `.deb` declares the glibc version its binary really needs.
+
+### Fixed
+- **Fetch iperf3** left out `cygwin1.dll`, so the downloaded `iperf3.exe` could not start on its own.
+
 ## 1.1.2 — 2026-03-26
 
 ### Added

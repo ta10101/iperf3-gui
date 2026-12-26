@@ -3,6 +3,7 @@
 1. **Bump version** in both places (keep them equal):
    - `iperf3_gui.py` → `__version__`
    - `freeze_setup.py` → `version=` in `setup(...)`
+   Then refresh the built-in server list: `python tools/update_server_list.py`
 2. **Changelog** — add a section under `CHANGELOG.md` with the new version and date.
 3. **Commit** on `main` (or your release branch):
 

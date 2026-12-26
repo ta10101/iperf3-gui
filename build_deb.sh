@@ -19,6 +19,9 @@ case "$(uname -m)" in
   *) echo "Unsupported architecture: $(uname -m)"; exit 1 ;;
 esac
 
+# The PyInstaller binary needs at least the glibc of the machine it was built on.
+GLIBC="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
+
 DEB_NAME="iperf3-gui_${VERSION}_${ARCH}.deb"
 
 if [[ ! -f "$OUT/iperf3-gui" ]]; then
@@ -52,7 +55,7 @@ Version: ${VERSION}
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Depends: libc6 (>= 2.31)
+Depends: libc6 (>= ${GLIBC})
 Recommends: iperf3
 Maintainer: iperf3-gui contributors <iperf3-gui@users.noreply.github.com>
 Description: graphical interface for iperf3 network testing
