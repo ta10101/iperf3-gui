@@ -4,21 +4,22 @@ or paste the same flags experts use (Manual mode). Works on Windows and Linux (t
 
 Requires iperf3.exe — e.g. from https://github.com/ar51an/iperf3-win-builds
 
-EU server names are curated from public lists (e.g. R0GGER/public-iperf3-servers);
+Public servers come from https://iperf3serverlist.net (see server_catalog.py);
 third-party servers may change or rate-limit — use politely.
 """
 
 from __future__ import annotations
 
-__version__ = "1.1.2"
+__version__ = "1.2.0"
 
+import hashlib
+import io
 import os
 import queue
 import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import tkinter as tk
 import urllib.request
@@ -26,11 +27,26 @@ import zipfile
 from dataclasses import dataclass
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+from server_catalog import (
+    ServerPreset,
+    count_servers,
+    default_preset,
+    download_catalog,
+    find_by_host,
+    load_catalog,
+)
+
 
 # Official Windows build (pinned); used when no local copy is found.
 IPERF3_WIN_ZIP_URL = (
-    "https://github.com/ar51an/iperf3-win-builds/releases/download/3.20/iperf-3.20-win64.zip"
+    "https://github.com/ar51an/iperf3-win-builds/releases/download/3.22.2/iperf-3.22.2-win64.zip"
 )
+IPERF3_WIN_ZIP_SHA256 = "9f72d0526ce9c8768a3ec5b3fc2e6ed4ec2a45412c5522a9e267941d429c25af"
+# iperf3.exe does not start without the Cygwin DLL next to it.
+IPERF3_WIN_FILES = ("cygwin1.dll", "iperf3.exe")
+
+# Ports to try per run when a public server is busy.
+MAX_PORT_TRIES = 10
 
 
 def _application_directory() -> str:
@@ -65,9 +81,8 @@ def _verify_iperf3_cli(path: str) -> bool:
 
 
 def _download_iperf3_windows(app_dir: str) -> bool:
-    """Download ar51an iperf3 zip and extract iperf3.exe into app_dir. Returns True if verified."""
-    dest = os.path.join(app_dir, "iperf3.exe")
-    partial = dest + ".partial"
+    """Download the pinned ar51an zip and extract iperf3 into app_dir. Returns True if verified."""
+    partials: list[str] = []
     try:
         req = urllib.request.Request(
             IPERF3_WIN_ZIP_URL,
@@ -75,40 +90,26 @@ def _download_iperf3_windows(app_dir: str) -> bool:
         )
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = resp.read()
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-            tmp.write(data)
-            zip_path = tmp.name
-        try:
-            with zipfile.ZipFile(zip_path) as zf:
-                member = None
-                for name in zf.namelist():
-                    base = name.replace("\\", "/").split("/")[-1]
-                    if base.lower() == "iperf3.exe":
-                        member = name
-                        break
-                if not member:
-                    return False
-                with zf.open(member) as src, open(partial, "wb") as dst:
+        if hashlib.sha256(data).hexdigest() != IPERF3_WIN_ZIP_SHA256:
+            return False
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            members = {n.replace("\\", "/").split("/")[-1].lower(): n for n in zf.namelist()}
+            for name in IPERF3_WIN_FILES:
+                partial = os.path.join(app_dir, name + ".partial")
+                partials.append(partial)
+                with zf.open(members[name]) as src, open(partial, "wb") as dst:
                     shutil.copyfileobj(src, dst)
-            os.replace(partial, dest)
-        finally:
-            try:
-                os.unlink(zip_path)
-            except OSError:
-                pass
-            try:
-                if os.path.isfile(partial):
-                    os.unlink(partial)
-            except OSError:
-                pass
-        return _verify_iperf3_cli(dest)
+        for name, partial in zip(IPERF3_WIN_FILES, partials):
+            os.replace(partial, os.path.join(app_dir, name))
+        return _verify_iperf3_cli(os.path.join(app_dir, "iperf3.exe"))
     except Exception:
-        try:
-            if os.path.isfile(partial):
-                os.unlink(partial)
-        except OSError:
-            pass
         return False
+    finally:
+        for partial in partials:
+            try:
+                os.unlink(partial)
+            except OSError:
+                pass
 
 
 def _bundled_iperf3_path(app_dir: str) -> str:
@@ -153,199 +154,7 @@ def resolve_iperf3_executable(app_dir: str) -> tuple[str, str, bool]:
     return (fallback, hint, False)
 
 
-@dataclass(frozen=True)
-class EuServerPreset:
-    """Single default port plus optional inclusive range used when a port is 'busy'."""
-
-    title: str
-    host: str
-    port: str
-    note: str = ""
-    port_retry_low: int | None = None
-    port_retry_high: int | None = None
-
-
-# Curated EU-focused public servers (host + one port from documented ranges).
-EU_SERVER_PRESETS: list[EuServerPreset] = [
-    EuServerPreset(
-        "France — Paris (Scaleway)",
-        "ping.online.net",
-        "5201",
-        "Popular; shared — 'busy' is common; we rotate 5200–5209.",
-        5200,
-        5209,
-    ),
-    EuServerPreset(
-        "France — Paris (online.net alt)",
-        "iperf.online.net",
-        "5201",
-        "",
-        5200,
-        5209,
-    ),
-    EuServerPreset(
-        "Germany — Frankfurt (Leaseweb)",
-        "speedtest.fra1.de.leaseweb.net",
-        "5201",
-        "",
-        5201,
-        5210,
-    ),
-    EuServerPreset(
-        "Germany — Frankfurt (Clouvider)",
-        "fra.speedtest.clouvider.net",
-        "5201",
-        "",
-        5200,
-        5209,
-    ),
-    EuServerPreset(
-        "Netherlands — Amsterdam (Leaseweb)",
-        "speedtest.ams1.nl.leaseweb.net",
-        "5201",
-        "",
-        5201,
-        5210,
-    ),
-    EuServerPreset(
-        "Netherlands — Amsterdam (Clouvider)",
-        "ams.speedtest.clouvider.net",
-        "5201",
-        "",
-        5200,
-        5209,
-    ),
-    EuServerPreset("Spain — Madrid", "185.93.3.50", "5201", ""),
-    EuServerPreset("Italy — Milan", "84.17.59.129", "5201", ""),
-    EuServerPreset("Sweden — Stockholm", "185.76.9.135", "5201", ""),
-    EuServerPreset("Poland — Warsaw", "185.246.208.67", "5201", ""),
-    EuServerPreset("Austria — Vienna", "185.180.12.40", "5201", ""),
-    EuServerPreset("Belgium — Brussels", "207.211.214.65", "5201", ""),
-    EuServerPreset("Czechia — Prague", "185.152.65.113", "5201", ""),
-    EuServerPreset("Denmark — Copenhagen", "121.127.45.65", "5201", ""),
-    EuServerPreset(
-        "Finland — Helsinki",
-        "spd-fisrv.hostkey.com",
-        "5201",
-        "Range 5201–5209.",
-        5201,
-        5209,
-    ),
-    EuServerPreset("Ireland — Dublin", "87.249.137.8", "5201", ""),
-    EuServerPreset("Portugal — Lisbon", "109.61.94.65", "5201", ""),
-    EuServerPreset("Romania — Bucharest", "185.102.217.170", "5201", ""),
-    EuServerPreset("Greece — Athens", "169.150.252.2", "5201", ""),
-    EuServerPreset(
-        "Estonia — Tallinn",
-        "bwtest.linxtelecom.com",
-        "5201",
-        "Range 5201–5209.",
-        5201,
-        5209,
-    ),
-    EuServerPreset("Slovakia — Bratislava", "156.146.40.65", "5201", ""),
-    EuServerPreset("Croatia — Zagreb", "169.150.242.129", "5201", ""),
-    EuServerPreset("Bulgaria — Sofia", "37.19.203.1", "5201", ""),
-]
-
-REGION_PRESETS: dict[str, list[EuServerPreset]] = {
-    "Europe": EU_SERVER_PRESETS,
-    "North America": [
-        EuServerPreset(
-            "US — Chicago (Clouvider)",
-            "ord.speedtest.clouvider.net",
-            "5201",
-            "",
-            5200,
-            5209,
-        ),
-        EuServerPreset(
-            "US — NYC (Leaseweb)",
-            "speedtest.nyc2.us.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "US — Miami (Leaseweb)",
-            "speedtest.mia2.us.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "CA — Montreal (Leaseweb)",
-            "speedtest.mtl2.ca.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "US — Ashburn (Leaseweb)",
-            "speedtest.wdc2.us.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-    ],
-    "Asia-Pacific": [
-        EuServerPreset(
-            "JP — Tokyo (Leaseweb)",
-            "speedtest.tyo11.jp.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "SG — Singapore (Leaseweb)",
-            "speedtest.sin1.sg.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "HK — Hong Kong (Leaseweb)",
-            "speedtest.hkg12.hk.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-        EuServerPreset(
-            "AU — Sydney (Leaseweb)",
-            "speedtest.syd7.au.leaseweb.net",
-            "5201",
-            "",
-            5201,
-            5210,
-        ),
-    ],
-    "Latin America": [
-        EuServerPreset(
-            "BR — São Paulo",
-            "138.199.4.1",
-            "5201",
-            "",
-        ),
-    ],
-}
-
-REGION_NAMES = list(REGION_PRESETS.keys())
-
 CUSTOM_SERVER_LABEL = "Custom — type host & port below"
-
-
-def _iter_all_server_presets() -> list[EuServerPreset]:
-    out: list[EuServerPreset] = []
-    for lst in REGION_PRESETS.values():
-        out.extend(lst)
-    return out
 
 
 @dataclass(frozen=True)
@@ -506,8 +315,11 @@ class Iperf3GUI(tk.Tk):
         self.exe_var = tk.StringVar(value=exe_path)
         self._exe_status_var = tk.StringVar(value=exe_status)
         self.mode_var = tk.StringVar(value="client")
-        self.host_var = tk.StringVar(value=EU_SERVER_PRESETS[0].host)
-        self.port_var = tk.StringVar(value=EU_SERVER_PRESETS[0].port)
+        self._catalog, self._catalog_source = load_catalog()
+        self._list_queue: queue.Queue[dict[str, list[ServerPreset]] | Exception] = queue.Queue()
+        self._list_status_var = tk.StringVar(value=self._list_status())
+        self.host_var = tk.StringVar()
+        self.port_var = tk.StringVar()
         self.time_var = tk.StringVar(value="15")
         self.parallel_var = tk.StringVar(value="1")
         self.bind_var = tk.StringVar(value="")
@@ -515,7 +327,7 @@ class Iperf3GUI(tk.Tk):
         self.reverse_var = tk.BooleanVar(value=True)
         self.bandwidth_var = tk.StringVar(value="100M")
         self.retry_busy_var = tk.BooleanVar(value=True)
-        self.region_var = tk.StringVar(value="Europe")
+        self.region_var = tk.StringVar(value=next(iter(self._catalog)))
         self.command_mode_var = tk.StringVar(value="guided")
         self.ipv6_var = tk.BooleanVar(value=False)
         self.json_var = tk.BooleanVar(value=False)
@@ -536,6 +348,7 @@ class Iperf3GUI(tk.Tk):
         self._server_combo: ttk.Combobox | None = None
         self._test_combo: ttk.Combobox | None = None
         self._region_combo: ttk.Combobox | None = None
+        self._list_btn: ttk.Button | None = None
         self._guided_frame: ttk.Frame | None = None
         self._manual_frame: ttk.Frame | None = None
         self.manual_cmd: scrolledtext.ScrolledText | None = None
@@ -633,6 +446,9 @@ class Iperf3GUI(tk.Tk):
             return
         try:
             os.remove(p)
+            dll = os.path.join(self._app_dir, "cygwin1.dll")
+            if sys.platform == "win32" and os.path.isfile(dll):
+                os.remove(dll)
             self._exe_status_var.set(f"Removed local {label}. Use PATH or package manager.")
             messagebox.showinfo("Done", f"{label} was removed.")
         except OSError as e:
@@ -694,10 +510,55 @@ class Iperf3GUI(tk.Tk):
     def _fill_server_combo_only(self) -> None:
         assert self._server_combo
         reg = self.region_var.get()
-        presets = REGION_PRESETS.get(reg, EU_SERVER_PRESETS)
+        presets = self._catalog[reg]
         self._server_combo["values"] = [p.title for p in presets] + [CUSTOM_SERVER_LABEL]
-        self.server_preset_var.set(presets[0].title)
+        self.server_preset_var.set(default_preset(presets).title)
         self._apply_server_preset()
+
+    def _list_status(self) -> str:
+        return f"{count_servers(self._catalog)} servers ({self._catalog_source})"
+
+    def _update_server_list(self) -> None:
+        assert self._list_btn
+        self._list_btn.configure(state=tk.DISABLED)
+        self._list_status_var.set("Updating…")
+
+        def work() -> None:
+            try:
+                self._list_queue.put(download_catalog())
+            except Exception as e:
+                self._list_queue.put(e)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(100, self._finish_server_list_update)
+
+    def _finish_server_list_update(self) -> None:
+        assert self._list_btn and self._region_combo and self._server_combo
+        try:
+            result = self._list_queue.get_nowait()
+        except queue.Empty:
+            self.after(100, self._finish_server_list_update)
+            return
+        self._list_btn.configure(state=tk.NORMAL)
+        if isinstance(result, Exception):
+            self._list_status_var.set(self._list_status())
+            messagebox.showerror(
+                "Update list", f"Could not update the server list. Keeping the current one.\n\n{result}"
+            )
+            return
+        selected = self.server_preset_var.get()
+        self._catalog = result
+        self._catalog_source = "just updated"
+        self._list_status_var.set(self._list_status())
+        self._region_combo["values"] = list(self._catalog)
+        if self.region_var.get() not in self._catalog:
+            self.region_var.set(next(iter(self._catalog)))
+        titles = [p.title for p in self._catalog[self.region_var.get()]] + [CUSTOM_SERVER_LABEL]
+        if selected in titles:
+            # Keep the user's choice, including a hand-typed host or port.
+            self._server_combo["values"] = titles
+        else:
+            self._fill_server_combo_only()
 
     def _on_region_change(self) -> None:
         self._fill_server_combo_only()
@@ -785,12 +646,18 @@ class Iperf3GUI(tk.Tk):
         self._region_combo = ttk.Combobox(
             rr,
             textvariable=self.region_var,
-            values=REGION_NAMES,
+            values=list(self._catalog),
             state="readonly",
             width=22,
         )
         self._region_combo.grid(row=0, column=1, sticky=tk.W, padx=(6, 16))
         self._region_combo.bind("<<ComboboxSelected>>", lambda e: self._on_region_change())
+
+        self._list_btn = ttk.Button(rr, text="Update list", command=self._update_server_list)
+        self._list_btn.grid(row=0, column=2, sticky=tk.W)
+        ttk.Label(rr, textvariable=self._list_status_var, foreground="gray").grid(
+            row=0, column=3, sticky=tk.W, padx=(8, 0)
+        )
 
         er = ttk.Frame(easy)
         er.pack(fill=tk.X, padx=8, pady=6)
@@ -902,7 +769,7 @@ class Iperf3GUI(tk.Tk):
         row5.pack(fill=tk.X, padx=8, pady=4)
         ttk.Checkbutton(
             row5,
-            text="If server says busy, try other ports (recommended for public hosts)",
+            text="If a port is busy or closed, try other ports (recommended for public hosts)",
             variable=self.retry_busy_var,
         ).pack(anchor=tk.W)
 
@@ -946,13 +813,11 @@ class Iperf3GUI(tk.Tk):
         label = self.server_preset_var.get()
         if label == CUSTOM_SERVER_LABEL:
             return
-        presets = REGION_PRESETS.get(self.region_var.get(), EU_SERVER_PRESETS)
-        for p in presets:
+        for p in self._catalog[self.region_var.get()]:
             if p.title == label:
                 self.host_var.set(p.host)
                 self.port_var.set(p.port)
-                extra = f" {p.note}" if p.note else ""
-                self.hint_var.set(f"Server set to {p.host}:{p.port}.{extra}")
+                self.hint_var.set(f"Server set to {p.host}:{p.port}. {p.note}")
                 return
 
     def _apply_test_preset_from_ui(self) -> None:
@@ -1014,11 +879,12 @@ class Iperf3GUI(tk.Tk):
             return [str(p0)]
 
         host = self.host_var.get().strip()
-        for ep in _iter_all_server_presets():
-            if ep.host == host and ep.port_retry_low is not None and ep.port_retry_high is not None:
-                r = list(range(ep.port_retry_low, ep.port_retry_high + 1))
-                r.sort(key=lambda x: (0 if x == p0 else 1, abs(x - p0)))
-                return [str(x) for x in r]
+        ep = find_by_host(self._catalog, host)
+        if ep is not None:
+            ports = sorted(range(ep.port_low, ep.port_high + 1), key=lambda x: abs(x - p0))
+            if p0 not in ports:
+                ports.insert(0, p0)
+            return [str(x) for x in ports[:MAX_PORT_TRIES]]
 
         default = list(range(5200, 5210))
         if p0 in default:
@@ -1304,8 +1170,9 @@ class Iperf3GUI(tk.Tk):
                     break
                 low = full.lower()
                 busy = "server is busy" in low or "busy running a test" in low
-                if busy and i < len(ports) - 1 and not self._run_cancel.is_set():
-                    self._out_queue.put("\n(Server busy on this port — trying another port…)\n")
+                refused = "connection refused" in low
+                if (busy or refused) and i < len(ports) - 1 and not self._run_cancel.is_set():
+                    self._out_queue.put("\n(This port is busy or closed — trying another port…)\n")
                     continue
                 break
         finally:
