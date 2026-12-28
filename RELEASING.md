@@ -29,11 +29,16 @@
    - **GitHub Actions:** push the tag; workflow **Build Linux binary and .deb** uploads **`iperf3-gui-linux-vX.Y.Z`** containing the raw binary and **`iperf3-gui_X.Y.Z_amd64.deb`**.
    - **Local Linux:** `./build_linux.sh` for **`dist/iperf3-gui`**, or `./build_deb.sh` for binary + **`dist/iperf3-gui_X.Y.Z_amd64.deb`**.
 
-7. **Publish** (common pattern):
+7. **Mac**
+   - **GitHub Actions:** the same tag runs **Build Mac app**, which uploads **`iperf3-gui-macos-vX.Y.Z`** containing **`iperf3-gui-X.Y.Z-macos.dmg`**.
+   - **Local Mac:** `./build_macos.sh`.
+
+8. **Publish** (common pattern):
    - `git push origin main` and `git push origin vX.Y.Z`
    - **GitHub → Releases → New release**, tag `vX.Y.Z`, notes from `CHANGELOG.md`, attach:
      - `dist\iperf3-gui.exe`
      - `dist\iperf3-gui-*-win64.msi`
      - From the Linux CI artifact: **`iperf3-gui`** and **`iperf3-gui_*_amd64.deb`**
+     - From the Mac CI artifact: **`iperf3-gui-*-macos.dmg`**
 
 Do **not** commit secrets. Do **not** commit `dist/`, `build/`, or `*.spec`.
