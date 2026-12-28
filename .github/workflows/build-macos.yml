@@ -1,0 +1,95 @@
+# Universal Mac app (.dmg), built once and then tested on Apple silicon and Intel.
+# Download the artifact from the Actions run and attach it to your GitHub Release.
+name: Build Mac app
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the app and .dmg
+        run: PYTHON=python ./build_macos.sh
+
+      - name: Every program file runs on both processors and on macOS 11
+        run: |
+          fail=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q Mach-O || continue
+            archs="$(lipo -archs "$f")"
+            [[ "$archs" == *x86_64* && "$archs" == *arm64* ]] || { echo "not universal ($archs): $f"; fail=1; }
+            for v in $(vtool -show-build "$f" | awk '$1=="minos"||$1=="version"{print $2}'); do
+              [[ "${v%%.*}" -le 11 ]] || { echo "needs macOS $v: $f"; fail=1; }
+            done
+          done < <(find "dist/iperf3 GUI.app" -type f -print0)
+          exit $fail
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iperf3-gui-macos-${{ github.event_name == 'pull_request' && github.event.number || github.ref_name }}
+          path: dist/iperf3-gui-*-macos.dmg
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]  # Apple silicon, Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: iperf3-gui-macos-${{ github.event_name == 'pull_request' && github.event.number || github.ref_name }}
+
+      - name: Install from the .dmg
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg iperf3-gui-*-macos.dmg
+          ditto "/tmp/dmg/iperf3 GUI.app" "/Applications/iperf3 GUI.app"
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict "/Applications/iperf3 GUI.app"
+
+      - name: Open the app, look at it, quit it
+        run: |
+          mkdir shots
+          open "/Applications/iperf3 GUI.app"
+          sleep 15
+          screencapture -x shots/app.png || true
+          pgrep -fl "iperf3 GUI.app/Contents/MacOS"
+          osascript -e 'tell application "iperf3 GUI" to quit'
+          sleep 5
+          ! pgrep -fl "iperf3 GUI.app/Contents/MacOS"
+
+      - name: Run tests through the window with the included iperf3
+        run: python tests/gui_smoke.py "/Applications/iperf3 GUI.app/Contents/Frameworks/iperf3"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: shots
