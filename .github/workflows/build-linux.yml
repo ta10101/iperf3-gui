@@ -25,7 +25,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk iperf3 dpkg-dev
+          sudo apt-get install -y python3-tk iperf3 dpkg-dev xvfb xdotool
 
       - name: Tests
         run: python -m unittest discover -s tests -v
@@ -40,6 +40,11 @@ jobs:
         run: |
           chmod +x build_deb.sh
           ./build_deb.sh
+
+      - name: Install the .deb and open the app
+        run: |
+          sudo apt-get install -y ./dist/iperf3-gui_*_amd64.deb
+          xvfb-run -a bash -c 'iperf3-gui & timeout 60 xdotool search --sync --onlyvisible --name "iperf3 GUI v"; rc=$?; pkill iperf3-gui; exit $rc'
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
