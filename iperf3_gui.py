@@ -350,7 +350,7 @@ def _text_box(parent: tk.Misc, **options: object) -> scrolledtext.ScrolledText:
         # The classic scrollbar stays white in dark mode; the ttk one follows it.
         box.vbar.pack_forget()
         box.vbar = ttk.Scrollbar(box.frame, command=box.yview)
-        box.vbar.pack(side=tk.RIGHT, fill=tk.Y, before=box)
+        box.vbar.pack(side=tk.RIGHT, fill=tk.Y, before=box._w)  # str(box) names its frame
         box.configure(yscrollcommand=box.vbar.set)
     return box
 
