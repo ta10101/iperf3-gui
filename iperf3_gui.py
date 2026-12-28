@@ -344,6 +344,17 @@ TEST_PRESETS: list[TestPreset] = [
 ]
 
 
+def _text_box(parent: tk.Misc, **options: object) -> scrolledtext.ScrolledText:
+    box = scrolledtext.ScrolledText(parent, wrap=tk.WORD, **options)
+    if IS_MAC:
+        # The classic scrollbar stays white in dark mode; the ttk one follows it.
+        box.vbar.pack_forget()
+        box.vbar = ttk.Scrollbar(box.frame, command=box.yview)
+        box.vbar.pack(side=tk.RIGHT, fill=tk.Y, before=box)
+        box.configure(yscrollcommand=box.vbar.set)
+    return box
+
+
 class Iperf3GUI(tk.Tk):
     def __init__(self) -> None:
         super().__init__(className="iperf3-gui")
@@ -356,6 +367,11 @@ class Iperf3GUI(tk.Tk):
             self.minsize(760, 560)
             self.geometry(f"900x{min(820, self.winfo_screenheight() - 120)}")
             self.createcommand("tk::mac::Quit", self.destroy)
+            # Tk draws a disabled default button (Run test) white on light grey.
+            ttk.Style(self).map("TButton", foreground=[
+                ("disabled", "#8e8e93"), ("pressed", "white"),
+                ("alternate", "!pressed", "!background", "white"),
+            ])
         else:
             self._setup_linux_look()
 
@@ -518,7 +534,7 @@ class Iperf3GUI(tk.Tk):
         win = tk.Toplevel(self)
         win.title("iperf3 --help")
         win.geometry("720x520")
-        st = scrolledtext.ScrolledText(win, wrap=tk.WORD, font=(MONO_FONT, 9) if IS_WINDOWS else MONO_FONT)
+        st = _text_box(win, font=(MONO_FONT, 9) if IS_WINDOWS else MONO_FONT)
         st.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         st.insert(tk.END, text or "(no output)")
         st.configure(state=tk.DISABLED)
@@ -924,7 +940,7 @@ class Iperf3GUI(tk.Tk):
             "A leading iperf3 / path is removed if you paste a full line.",
             wraplength=820,
         ).pack(anchor=tk.W, padx=8, pady=(4, 0))
-        self.manual_cmd = scrolledtext.ScrolledText(self._manual_frame, height=6, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
+        self.manual_cmd = _text_box(self._manual_frame, height=6, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.manual_cmd.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
         self.manual_cmd.insert(tk.END, "-c ping.online.net -p 5201 -t 10 -R")
 
@@ -940,7 +956,7 @@ class Iperf3GUI(tk.Tk):
 
         out_frame = ttk.LabelFrame(self, text="Results")
         out_frame.pack(fill=tk.BOTH, expand=True, **pad)
-        self.output = scrolledtext.ScrolledText(out_frame, height=14, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
+        self.output = _text_box(out_frame, height=14, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.output.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._log(f"{self._exe_status_var.get()}\n\n")

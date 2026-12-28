@@ -64,6 +64,7 @@ def steps(app: g.Iperf3GUI, iperf3: str):
         fresh()
         yield "long test started", lambda: "Mbits/sec" in text() or "Gbits/sec" in text()
         assert idle() is False, "results were not shown live"
+        shot("running")
         app.stop_btn.invoke()
         yield "Stop", idle
 
