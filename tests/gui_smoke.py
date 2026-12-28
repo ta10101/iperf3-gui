@@ -18,6 +18,12 @@ for name in ("showinfo", "showwarning", "showerror", "askyesno"):
     setattr(g.messagebox, name, lambda *a, _n=name, **k: boxes.append((_n, *a)))
 
 
+def shot(name: str) -> None:
+    """Mac only: save a picture when SHOTS names a folder."""
+    if sys.platform == "darwin" and os.environ.get("SHOTS"):
+        subprocess.run(["screencapture", "-x", os.path.join(os.environ["SHOTS"], name + ".png")])
+
+
 def steps(app: g.Iperf3GUI, iperf3: str):
     """Each yield is a condition the main loop waits for."""
     text = lambda: app.output.get("1.0", "end")
@@ -31,6 +37,14 @@ def steps(app: g.Iperf3GUI, iperf3: str):
     app._list_btn.invoke()
     yield "server list update", lambda: app._catalog_source == "just updated"
 
+    app._show_options()
+    opened = time.monotonic()
+    yield "options window", lambda: app._opts_window is None or (
+        app._opts_window.winfo_viewable() and time.monotonic() > opened + 2)
+    shot("options")
+    if app._opts_window is not None:
+        app._opts_window.withdraw()
+
     server = subprocess.Popen([iperf3, "-s", "-p", "5207"], stdout=subprocess.DEVNULL)
     try:
         time.sleep(1)
@@ -39,6 +53,7 @@ def steps(app: g.Iperf3GUI, iperf3: str):
         app.time_var.set("2")
         fresh()
         yield "guided TCP test", lambda: idle() and "(exit code 0)" in text() and "receiver" in text()
+        shot("results")
 
         app.udp_var.set(True)
         fresh()
@@ -48,6 +63,7 @@ def steps(app: g.Iperf3GUI, iperf3: str):
         app.time_var.set("30")
         fresh()
         yield "long test started", lambda: "Mbits/sec" in text() or "Gbits/sec" in text()
+        assert idle() is False, "results were not shown live"
         app.stop_btn.invoke()
         yield "Stop", idle
 
@@ -74,6 +90,8 @@ def steps(app: g.Iperf3GUI, iperf3: str):
 
 
 def main() -> int:
+    if len(sys.argv) > 1:
+        os.environ["PATH"] = os.path.dirname(sys.argv[1]) + os.pathsep + os.environ["PATH"]
     app = g.Iperf3GUI()
     iperf3 = sys.argv[1] if len(sys.argv) > 1 else app.exe_var.get()
     run = steps(app, iperf3)

@@ -84,9 +84,15 @@ jobs:
           osascript -e 'tell application "iperf3 GUI" to quit'
           sleep 5
           ! pgrep -fl "iperf3 GUI.app/Contents/MacOS"
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
+          open "/Applications/iperf3 GUI.app"
+          sleep 8
+          screencapture -x shots/dark.png || true
+          osascript -e 'tell application "iperf3 GUI" to quit'
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' || true
 
       - name: Run tests through the window with the included iperf3
-        run: python tests/gui_smoke.py "/Applications/iperf3 GUI.app/Contents/Frameworks/iperf3"
+        run: SHOTS=shots python tests/gui_smoke.py "/Applications/iperf3 GUI.app/Contents/Frameworks/iperf3"
 
       - uses: actions/upload-artifact@v7
         if: always()

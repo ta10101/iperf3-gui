@@ -89,6 +89,11 @@ def _split_args(text: str) -> list[str]:
     return shlex.split(text, posix=not IS_WINDOWS)
 
 
+def _with_live_output(args: list[str]) -> list[str]:
+    """iperf3 holds back its output when it is not in a terminal, unless told to flush every line."""
+    return args if "--forceflush" in args else [*args, "--forceflush"]
+
+
 def _verify_iperf3_cli(path: str) -> bool:
     if not path or not os.path.isfile(path):
         return False
@@ -1092,7 +1097,7 @@ class Iperf3GUI(tk.Tk):
         if extra:
             args.extend(_split_args(extra))
 
-        return args
+        return _with_live_output(args)
 
     def _parse_manual_command(self) -> list[str]:
         if self.manual_cmd is None:
@@ -1114,7 +1119,7 @@ class Iperf3GUI(tk.Tk):
         exe = self.exe_var.get().strip()
         if not exe:
             raise ValueError("Set the iperf3 program path above.")
-        return [exe] + parts
+        return _with_live_output([exe] + parts)
 
     def _manual_command_worker(self) -> None:
         last_code = 2
