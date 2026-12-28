@@ -56,7 +56,7 @@ Section: net
 Priority: optional
 Architecture: ${ARCH}
 Depends: libc6 (>= ${GLIBC})
-Recommends: iperf3
+Recommends: iperf3, ca-certificates
 Maintainer: iperf3-gui contributors <iperf3-gui@users.noreply.github.com>
 Description: graphical interface for iperf3 network testing
  Wraps the standard iperf3 tool with guided presets, public server
@@ -69,12 +69,15 @@ cat > "$STAGE/usr/share/applications/iperf3-gui.desktop" << 'EOF'
 Name=iperf3 GUI
 Comment=Network throughput tests with iperf3
 Exec=iperf3-gui
-Icon=network-workgroup
+Icon=iperf3-gui
+StartupWMClass=Iperf3-gui
 Terminal=false
 Type=Application
-Categories=Network;Utility;
+Categories=Network;
 Keywords=network;iperf;speedtest;bandwidth;
 EOF
+
+install -Dm644 "$ROOT/packaging/iperf3-gui.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/iperf3-gui.svg"
 
 cp "$ROOT/LICENSE" "$STAGE/usr/share/doc/iperf3-gui/copyright" 2>/dev/null || true
 

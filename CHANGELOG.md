@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.1 — 2026-12-28
+
+### Changed
+- **Linux**: modern look, app icon, and a layout that leaves room for the results. On some systems the results box was only one line high.
+- **Linux**: the fine-tune form opens in its own window ("More options"), so the app fits small screens.
+- **Linux**: "Fetch iperf3" is gone, since it only ever worked on Windows.
+
+### Fixed
+- **Linux**: the system's `/usr/bin/iperf3` was treated as the app's own copy, and the Help menu offered to delete it.
+- **Linux**: iperf3 no longer inherits the app's bundled libraries.
+- **Linux**: quoted values in "Extra iperf3 args" and Manual mode are passed without the quotes, as in a shell.
+- **Linux**: Browse lists all files instead of only `*.exe`.
+
 ## 1.2.0 — 2026-12-26
 
 ### Added

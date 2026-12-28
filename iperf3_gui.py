@@ -2,7 +2,7 @@
 Desktop GUI for iperf3: run network speed tests without typing CLI commands,
 or paste the same flags experts use (Manual mode). Works on Windows and Linux (tkinter).
 
-Requires iperf3.exe — e.g. from https://github.com/ar51an/iperf3-win-builds
+Requires iperf3: https://github.com/ar51an/iperf3-win-builds on Windows, the package manager on Linux.
 
 Public servers come from https://iperf3serverlist.net (see server_catalog.py);
 third-party servers may change or rate-limit — use politely.
@@ -10,7 +10,7 @@ third-party servers may change or rate-limit — use politely.
 
 from __future__ import annotations
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 import hashlib
 import io
@@ -22,11 +22,13 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+from app_icon import ICON_PNG
 from server_catalog import (
     ServerPreset,
     count_servers,
@@ -45,6 +47,9 @@ IPERF3_WIN_ZIP_SHA256 = "9f72d0526ce9c8768a3ec5b3fc2e6ed4ec2a45412c5522a9e267941
 # iperf3.exe does not start without the Cygwin DLL next to it.
 IPERF3_WIN_FILES = ("cygwin1.dll", "iperf3.exe")
 
+IS_WINDOWS = sys.platform == "win32"
+MONO_FONT = "Consolas" if IS_WINDOWS else "TkFixedFont"
+
 # Ports to try per run when a public server is busy.
 MAX_PORT_TRIES = 10
 
@@ -62,6 +67,24 @@ def _no_window_flags() -> int:
     return 0
 
 
+def _child_env() -> dict[str, str] | None:
+    """Environment for iperf3: PyInstaller's own library path must not leak into it on Linux."""
+    if IS_WINDOWS or not getattr(sys, "frozen", False):
+        return None
+    env = dict(os.environ)
+    original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original:
+        env["LD_LIBRARY_PATH"] = original
+    else:
+        env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def _split_args(text: str) -> list[str]:
+    """Split like the platform's shell; Windows paths need their backslashes kept."""
+    return shlex.split(text, posix=not IS_WINDOWS)
+
+
 def _verify_iperf3_cli(path: str) -> bool:
     if not path or not os.path.isfile(path):
         return False
@@ -72,6 +95,7 @@ def _verify_iperf3_cli(path: str) -> bool:
             text=True,
             timeout=20,
             creationflags=_no_window_flags(),
+            env=_child_env(),
             stdin=subprocess.DEVNULL,
         )
         out = ((r.stdout or "") + (r.stderr or "")).lower()
@@ -122,11 +146,11 @@ def resolve_iperf3_executable(app_dir: str) -> tuple[str, str, bool]:
     Returns (path for the field, short status line, verified_ok).
     """
     bundled = _bundled_iperf3_path(app_dir)
-    bundled_label = "iperf3.exe next to this app" if sys.platform == "win32" else "iperf3 next to this app"
 
-    if os.path.isfile(bundled):
+    # On Linux the app lives in /usr/bin, so an iperf3 beside it is the system's, not ours.
+    if IS_WINDOWS and os.path.isfile(bundled):
         if _verify_iperf3_cli(bundled):
-            return bundled, f"Ready — using {bundled_label}.", True
+            return bundled, "Ready — using iperf3.exe next to this app.", True
         try:
             os.remove(bundled)
         except OSError:
@@ -136,7 +160,7 @@ def resolve_iperf3_executable(app_dir: str) -> tuple[str, str, bool]:
     for cmd in which_names:
         found = shutil.which(cmd)
         if found and os.path.isfile(found) and _verify_iperf3_cli(found):
-            return os.path.normpath(found), f"Ready — using iperf3 from PATH ({found}).", True
+            return os.path.normpath(found), f"Ready — using iperf3 from PATH ({found})." if IS_WINDOWS else "Ready — iperf3 is installed.", True
 
     if sys.platform == "win32":
         if _download_iperf3_windows(app_dir) and os.path.isfile(bundled):
@@ -301,10 +325,13 @@ TEST_PRESETS: list[TestPreset] = [
 
 class Iperf3GUI(tk.Tk):
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(className="iperf3-gui")
         self.title(f"iperf3 GUI v{__version__}")
-        self.minsize(720, 620)
-        self.geometry("860x780")
+        if IS_WINDOWS:
+            self.minsize(720, 620)
+            self.geometry("860x780")
+        else:
+            self._setup_linux_look()
 
         self._proc: subprocess.Popen[str] | None = None
         self._reader_thread: threading.Thread | None = None
@@ -349,6 +376,7 @@ class Iperf3GUI(tk.Tk):
         self._test_combo: ttk.Combobox | None = None
         self._region_combo: ttk.Combobox | None = None
         self._list_btn: ttk.Button | None = None
+        self._opts_window: tk.Toplevel | None = None
         self._guided_frame: ttk.Frame | None = None
         self._manual_frame: ttk.Frame | None = None
         self.manual_cmd: scrolledtext.ScrolledText | None = None
@@ -362,6 +390,60 @@ class Iperf3GUI(tk.Tk):
         if not self._iperf3_ready:
             self.after(300, self._warn_iperf3_not_ready)
         self._on_command_mode_change()
+
+    def _setup_linux_look(self) -> None:
+        """Tk's stock Linux theme looks dated; restyle the built-in "clam" theme."""
+        self.minsize(720, 520)
+        height = min(780, self.winfo_screenheight() - 90)
+        self.geometry(f"880x{height}")
+        self._icon = tk.PhotoImage(data=ICON_PNG)
+        self.iconphoto(True, self._icon)
+
+        bg, field, text, border, accent = "#f4f5f7", "#ffffff", "#1f2933", "#c5ccd6", "#1f5fbf"
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkFixedFont"):
+            tkfont.nametofont(name).configure(size=10)
+        self.configure(background=bg)
+        for pattern, value in (
+            ("*Menu.background", bg),
+            ("*Menu.foreground", text),
+            ("*Menu.activeBackground", accent),
+            ("*Menu.activeForeground", field),
+            ("*Menu.relief", "flat"),
+            ("*Text.background", field),
+            ("*Text.foreground", text),
+            ("*Text.relief", "flat"),
+            ("*TCombobox*Listbox.background", field),
+            ("*TCombobox*Listbox.selectBackground", accent),
+            ("*TCombobox*Listbox.selectForeground", field),
+        ):
+            self.option_add(pattern, value)
+
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            ".", background=bg, foreground=text, fieldbackground=field, bordercolor=border,
+            lightcolor=bg, darkcolor=bg, troughcolor="#e4e7ec", focuscolor=accent,
+            selectbackground=accent, selectforeground=field,
+        )
+        style.configure("TLabelframe.Label", foreground=accent)
+        style.configure("TButton", background=field, padding=(10, 4))
+        style.map("TButton", background=[("disabled", bg), ("active", "#e6eefb")], foreground=[("disabled", "#9aa5b1")])
+        style.configure("Accent.TButton", background=accent, foreground=field, bordercolor=accent)
+        style.map("Accent.TButton", background=[("disabled", "#a9bfe0"), ("active", "#174a96")], foreground=[("disabled", field)])
+        for widget in ("TRadiobutton", "TCheckbutton"):
+            style.map(widget, background=[("active", bg)], indicatorbackground=[("selected", accent)],
+                      indicatorforeground=[("selected", field)])
+        style.map("TCombobox", fieldbackground=[("readonly", field)], foreground=[("readonly", text)],
+                  selectbackground=[("readonly", field)], selectforeground=[("readonly", text)])
+
+    def _show_options(self) -> None:
+        """Linux: the fine-tune form has its own window, so the main one fits small screens."""
+        if self._opts_window is None:
+            return
+        if self._opts_window.state() == "withdrawn":
+            self._opts_window.geometry(f"+{self.winfo_rootx() + 60}+{self.winfo_rooty() + 60}")
+        self._opts_window.deiconify()
+        self._opts_window.lift()
 
     def _build_menubar(self) -> None:
         mbar = tk.Menu(self)
@@ -379,13 +461,11 @@ class Iperf3GUI(tk.Tk):
                 label="Uninstalling on Linux",
                 command=self._help_uninstall_linux,
             )
-        help_m.add_separator()
-        rm_label = (
-            "Remove downloaded iperf3.exe next to this app"
-            if sys.platform == "win32"
-            else "Remove bundled iperf3 next to this app (if present)"
-        )
-        help_m.add_command(label=rm_label, command=self._remove_bundled_iperf3_exe)
+        if IS_WINDOWS:
+            help_m.add_separator()
+            help_m.add_command(
+                label="Remove downloaded iperf3.exe next to this app", command=self._remove_bundled_iperf3_exe
+            )
 
     def _show_iperf_help(self) -> None:
         exe = self.exe_var.get().strip()
@@ -400,6 +480,7 @@ class Iperf3GUI(tk.Tk):
                 text=True,
                 timeout=30,
                 creationflags=_no_window_flags(),
+                env=_child_env(),
                 stdin=subprocess.DEVNULL,
             )
             text = (r.stdout or "") + (r.stderr or "")
@@ -409,7 +490,7 @@ class Iperf3GUI(tk.Tk):
         win = tk.Toplevel(self)
         win.title("iperf3 --help")
         win.geometry("720x520")
-        st = scrolledtext.ScrolledText(win, wrap=tk.WORD, font=("Consolas", 9))
+        st = scrolledtext.ScrolledText(win, wrap=tk.WORD, font=(MONO_FONT, 9) if IS_WINDOWS else MONO_FONT)
         st.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         st.insert(tk.END, text or "(no output)")
         st.configure(state=tk.DISABLED)
@@ -572,6 +653,7 @@ class Iperf3GUI(tk.Tk):
             self._easy_frame.pack(fill=tk.X, padx=8, pady=4, after=self._mode_frame_anchor)
         else:
             self._easy_frame.pack_forget()
+            self._show_options()
 
     def _on_command_mode_change(self, *args: object) -> None:
         if self._guided_frame is None or self._manual_frame is None:
@@ -594,15 +676,15 @@ class Iperf3GUI(tk.Tk):
         ttk.Entry(top, textvariable=self.exe_var, width=42).pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 4)
         )
-        ttk.Button(top, text="Fetch iperf3", command=self._fetch_iperf3).pack(side=tk.LEFT, padx=(0, 4))
+        if IS_WINDOWS:
+            ttk.Button(top, text="Fetch iperf3", command=self._fetch_iperf3).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(top, text="Browse…", command=self._browse_exe).pack(side=tk.LEFT)
 
-        status = tk.Label(
+        status = ttk.Label(
             self,
             textvariable=self._exe_status_var,
             anchor=tk.W,
-            fg="#0a6b0a" if self._iperf3_ready else "#8a5a00",
-            font=("Segoe UI", 9),
+            foreground="#0a6b0a" if self._iperf3_ready else "#8a5a00",
         )
         status.pack(fill=tk.X, padx=12, pady=(0, 2))
 
@@ -698,10 +780,24 @@ class Iperf3GUI(tk.Tk):
             foreground="#333",
         ).pack(anchor=tk.W, padx=8, pady=(0, 8))
 
-        ttk.Separator(self._guided_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=8, pady=4)
+        opts_parent: tk.Misc = self._guided_frame
+        if IS_WINDOWS:
+            ttk.Separator(self._guided_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=8, pady=4)
+        else:
+            ttk.Button(
+                self._guided_frame, text="More options (address, port, length, UDP…)", command=self._show_options
+            ).pack(anchor=tk.W, padx=8, pady=4)
+            win = self._opts_window = tk.Toplevel(self, background=self.cget("background"))
+            win.withdraw()
+            win.title("iperf3 options")
+            win.transient(self)
+            win.resizable(False, False)
+            win.protocol("WM_DELETE_WINDOW", win.withdraw)
+            win.bind("<Escape>", lambda e: win.withdraw())
+            opts_parent = win
 
         opts = ttk.LabelFrame(
-            self._guided_frame,
+            opts_parent,
             text="Fine-tune (optional — same options iperf3 accepts on the command line)",
         )
         opts.pack(fill=tk.X, **pad)
@@ -772,6 +868,10 @@ class Iperf3GUI(tk.Tk):
             text="If a port is busy or closed, try other ports (recommended for public hosts)",
             variable=self.retry_busy_var,
         ).pack(anchor=tk.W)
+        if self._opts_window is not None:
+            ttk.Button(self._opts_window, text="Done", command=self._opts_window.withdraw).pack(
+                anchor=tk.E, padx=8, pady=(4, 8)
+            )
 
         self._manual_frame = ttk.LabelFrame(
             self._body_middle,
@@ -779,17 +879,17 @@ class Iperf3GUI(tk.Tk):
         )
         ttk.Label(
             self._manual_frame,
-            text="Paste anything you would type after iperf3.exe on a command prompt. "
+            text="Paste anything you would type after iperf3 on the command line. "
             "A leading iperf3 / path is removed if you paste a full line.",
             wraplength=820,
         ).pack(anchor=tk.W, padx=8, pady=(4, 0))
-        self.manual_cmd = scrolledtext.ScrolledText(self._manual_frame, height=6, wrap=tk.WORD, font=("Consolas", 10))
+        self.manual_cmd = scrolledtext.ScrolledText(self._manual_frame, height=6, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.manual_cmd.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
         self.manual_cmd.insert(tk.END, "-c ping.online.net -p 5201 -t 10 -R")
 
         btn_row = ttk.Frame(self)
         btn_row.pack(fill=tk.X, **pad)
-        self.run_btn = ttk.Button(btn_row, text="Run test", command=self._run)
+        self.run_btn = ttk.Button(btn_row, text="Run test", command=self._run, style="TButton" if IS_WINDOWS else "Accent.TButton")
         self.run_btn.pack(side=tk.LEFT, padx=(0, 8))
         self.stop_btn = ttk.Button(btn_row, text="Stop", command=self._stop, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.LEFT)
@@ -797,7 +897,7 @@ class Iperf3GUI(tk.Tk):
 
         out_frame = ttk.LabelFrame(self, text="Results")
         out_frame.pack(fill=tk.BOTH, expand=True, **pad)
-        self.output = scrolledtext.ScrolledText(out_frame, height=14, wrap=tk.WORD, font=("Consolas", 10))
+        self.output = scrolledtext.ScrolledText(out_frame, height=14, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.output.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._log(f"{self._exe_status_var.get()}\n\n")
@@ -805,13 +905,14 @@ class Iperf3GUI(tk.Tk):
             "This app runs real iperf3 for you and shows the results here — so you do not have to "
             "remember command-line flags unless you want to (use Manual mode for that).\n\n"
             "Pick a region and server, choose a test type, then Run. "
-            "Help menu: iperf3 --help, uninstall notes, remove any bundled copy next to this app.\n"
+            "Help menu: iperf3 --help and uninstall notes.\n"
             "Public servers are shared: keep tests short. If you see 'server is busy', leave 'try other ports' on.\n\n"
         )
 
     def _apply_server_preset(self) -> None:
         label = self.server_preset_var.get()
         if label == CUSTOM_SERVER_LABEL:
+            self._show_options()
             return
         for p in self._catalog[self.region_var.get()]:
             if p.title == label:
@@ -848,8 +949,8 @@ class Iperf3GUI(tk.Tk):
 
     def _browse_exe(self) -> None:
         path = filedialog.askopenfilename(
-            title="Select iperf3.exe",
-            filetypes=[("Executable", "*.exe"), ("All files", "*.*")],
+            title="Select the iperf3 program",
+            filetypes=[("Executable", "*.exe"), ("All files", "*.*")] if IS_WINDOWS else [("All files", "*")],
         )
         if path:
             self.exe_var.set(path)
@@ -896,7 +997,7 @@ class Iperf3GUI(tk.Tk):
     def _build_args(self, *, client_port: str | None = None) -> list[str]:
         exe = self.exe_var.get().strip()
         if not exe:
-            raise ValueError("Set the path to iperf3.exe (or iperf3 on PATH).")
+            raise ValueError("Set the path to the iperf3 program.")
 
         if client_port is not None:
             port = client_port.strip() or "5201"
@@ -951,7 +1052,7 @@ class Iperf3GUI(tk.Tk):
 
         extra = self.extra_args_var.get().strip()
         if extra:
-            args.extend(shlex.split(extra, posix=False))
+            args.extend(_split_args(extra))
 
         return args
 
@@ -962,7 +1063,7 @@ class Iperf3GUI(tk.Tk):
         if not raw:
             raise ValueError("Enter iperf3 arguments (for example: -c example.com -p 5201 -t 10 -R).")
         try:
-            parts = shlex.split(raw, posix=False)
+            parts = _split_args(raw)
         except ValueError as e:
             raise ValueError(f"Could not parse arguments: {e}") from e
         if not parts:
@@ -995,6 +1096,7 @@ class Iperf3GUI(tk.Tk):
                         text=True,
                         bufsize=1,
                         creationflags=_no_window_flags(),
+                        env=_child_env(),
                     )
                 except OSError as e:
                     self._out_queue.put(f"Failed to start: {e}\n")
@@ -1027,7 +1129,7 @@ class Iperf3GUI(tk.Tk):
         if self.command_mode_var.get() == "manual":
             exe = self.exe_var.get().strip()
             if not exe:
-                messagebox.showerror("Check settings", "Set the path to iperf3.exe (or iperf3 on PATH).")
+                messagebox.showerror("Check settings", "Set the path to the iperf3 program.")
                 return
             exe_path = exe
             if not os.path.isfile(exe_path) and os.path.dirname(exe_path) == "":
@@ -1035,7 +1137,7 @@ class Iperf3GUI(tk.Tk):
             elif not os.path.isfile(exe_path):
                 messagebox.showerror(
                     "iperf3 not found",
-                    f"File does not exist:\n{exe_path}\n\nUse Fetch iperf3, Browse, or add iperf3 to PATH.",
+                    f"File does not exist:\n{exe_path}\n\nInstall iperf3 or choose it with Browse.",
                 )
                 return
             verify_target = exe_path if os.path.isfile(exe_path) else (shutil.which(exe_path) or "")
@@ -1070,7 +1172,7 @@ class Iperf3GUI(tk.Tk):
         elif not os.path.isfile(exe_path):
             messagebox.showerror(
                 "iperf3 not found",
-                f"File does not exist:\n{exe_path}\n\nUse Fetch iperf3, Browse, or add iperf3 to PATH.",
+                f"File does not exist:\n{exe_path}\n\nInstall iperf3 or choose it with Browse.",
             )
             return
 
@@ -1103,6 +1205,7 @@ class Iperf3GUI(tk.Tk):
                 text=True,
                 bufsize=1,
                 creationflags=_no_window_flags(),
+                env=_child_env(),
             )
         except OSError as e:
             messagebox.showerror("Failed to start", str(e))
@@ -1147,6 +1250,7 @@ class Iperf3GUI(tk.Tk):
                         text=True,
                         bufsize=1,
                         creationflags=_no_window_flags(),
+                        env=_child_env(),
                     )
                 except OSError as e:
                     self._out_queue.put(f"Failed to start: {e}\n")
