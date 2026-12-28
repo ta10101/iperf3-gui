@@ -1028,27 +1028,27 @@ class Iperf3GUI(tk.Tk):
             if p and p != "1":
                 args.extend(["-P", p])
 
-        if self.udp_var.get():
-            args.append("-u")
-            b = self.bandwidth_var.get().strip()
-            if b:
-                args.extend(["-b", b])
+            if self.udp_var.get():
+                args.append("-u")
+                b = self.bandwidth_var.get().strip()
+                if b:
+                    args.extend(["-b", b])
+            if self.tcp_nodelay_var.get():
+                args.append("-N")
+            if self.bidir_var.get():
+                args.append("--bidir")
+            elif self.reverse_var.get():
+                args.append("-R")
+            w = self.window_var.get().strip()
+            if w:
+                args.extend(["-w", w])
 
+        # iperf3 -s refuses to start with any of the client-only options above.
         if self.json_var.get():
             args.append("-J")
-        if self.tcp_nodelay_var.get():
-            args.append("-N")
-        if self.bidir_var.get():
-            args.append("--bidir")
-        elif self.reverse_var.get():
-            args.append("-R")
-
         iv = self.interval_var.get().strip()
         if iv:
             args.extend(["-i", iv])
-        w = self.window_var.get().strip()
-        if w:
-            args.extend(["-w", w])
 
         extra = self.extra_args_var.get().strip()
         if extra:

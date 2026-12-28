@@ -8,6 +8,7 @@
 - **Linux**: "Fetch iperf3" is gone, since it only ever worked on Windows.
 
 ### Fixed
+- **Server mode** ("Wait for someone to test to this PC") did not start with the default settings, on Windows and Linux: the app passed client-only options such as `-R`.
 - **Linux**: the system's `/usr/bin/iperf3` was treated as the app's own copy, and the Help menu offered to delete it.
 - **Linux**: iperf3 no longer inherits the app's bundled libraries.
 - **Linux**: quoted values in "Extra iperf3 args" and Manual mode are passed without the quotes, as in a shell.
