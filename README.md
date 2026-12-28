@@ -2,6 +2,17 @@
 
 A simple **Windows and Linux desktop app** for **[iperf3](https://github.com/esnet/iperf)** — the standard tool for measuring **how fast your network really is** (upload, download, UDP, and more).
 
+![Main window on Linux after a finished test](docs/linux-main.png)
+
+<details>
+<summary>More options window (Linux)</summary>
+
+![Options window with address, port, length, UDP and other iperf3 settings](docs/linux-options.png)
+
+</details>
+
+*Shown on Ubuntu, testing against a server on the same machine. On Windows, the options are part of the main window.*
+
 ---
 
 ## What is iperf3?
