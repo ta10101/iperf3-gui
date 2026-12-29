@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-12-29
+
+### Added
+- **Mac app** (`.dmg`) for Apple silicon and Intel, macOS 11 or newer, with iperf3 3.22.2 included. It follows light and dark mode.
+
+### Fixed
+- Results now appear line by line during a test, and server mode shows that it is listening. Before, iperf3 often held everything back until the end, on all systems.
+- Closing the app while a test or server mode is running now also stops iperf3, on all systems.
+
 ## 1.2.1 — 2026-12-28
 
 ### Changed

@@ -1,8 +1,9 @@
 """
 Desktop GUI for iperf3: run network speed tests without typing CLI commands,
-or paste the same flags experts use (Manual mode). Works on Windows and Linux (tkinter).
+or paste the same flags experts use (Manual mode). Works on Windows, macOS and Linux (tkinter).
 
-Requires iperf3: https://github.com/ar51an/iperf3-win-builds on Windows, the package manager on Linux.
+Requires iperf3: https://github.com/ar51an/iperf3-win-builds on Windows, included in the Mac app,
+the package manager on Linux.
 
 Public servers come from https://iperf3serverlist.net (see server_catalog.py);
 third-party servers may change or rate-limit — use politely.
@@ -10,7 +11,7 @@ third-party servers may change or rate-limit — use politely.
 
 from __future__ import annotations
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 import hashlib
 import io
@@ -48,6 +49,9 @@ IPERF3_WIN_ZIP_SHA256 = "9f72d0526ce9c8768a3ec5b3fc2e6ed4ec2a45412c5522a9e267941
 IPERF3_WIN_FILES = ("cygwin1.dll", "iperf3.exe")
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+# Apps opened from Finder do not get the shell's PATH, so look where Homebrew and MacPorts install.
+MAC_IPERF3_PATHS = ("/opt/homebrew/bin/iperf3", "/usr/local/bin/iperf3", "/opt/local/bin/iperf3")
 MONO_FONT = "Consolas" if IS_WINDOWS else "TkFixedFont"
 
 # Ports to try per run when a public server is busy.
@@ -83,6 +87,11 @@ def _child_env() -> dict[str, str] | None:
 def _split_args(text: str) -> list[str]:
     """Split like the platform's shell; Windows paths need their backslashes kept."""
     return shlex.split(text, posix=not IS_WINDOWS)
+
+
+def _with_live_output(args: list[str]) -> list[str]:
+    """iperf3 holds back its output when it is not in a terminal, unless told to flush every line."""
+    return args if "--forceflush" in args else [*args, "--forceflush"]
 
 
 def _verify_iperf3_cli(path: str) -> bool:
@@ -156,11 +165,21 @@ def resolve_iperf3_executable(app_dir: str) -> tuple[str, str, bool]:
         except OSError:
             pass
 
+    if IS_MAC:
+        included = os.path.join(getattr(sys, "_MEIPASS", app_dir), "iperf3")
+        if _verify_iperf3_cli(included):
+            return included, "Ready — iperf3 is included in this app.", True
+
     which_names = ("iperf3.exe", "iperf3") if sys.platform == "win32" else ("iperf3",)
     for cmd in which_names:
         found = shutil.which(cmd)
         if found and os.path.isfile(found) and _verify_iperf3_cli(found):
             return os.path.normpath(found), f"Ready — using iperf3 from PATH ({found})." if IS_WINDOWS else "Ready — iperf3 is installed.", True
+
+    if IS_MAC:
+        for path in MAC_IPERF3_PATHS:
+            if _verify_iperf3_cli(path):
+                return path, f"Ready — using {path}.", True
 
     if sys.platform == "win32":
         if _download_iperf3_windows(app_dir) and os.path.isfile(bundled):
@@ -170,6 +189,8 @@ def resolve_iperf3_executable(app_dir: str) -> tuple[str, str, bool]:
     fallback = "iperf3"
     if sys.platform == "win32":
         hint = 'iperf3 not ready — use “Fetch iperf3”, Browse, or: winget install ar51an.iPerf3'
+    elif IS_MAC:
+        hint = "iperf3 not ready — download this app again, or run: brew install iperf3"
     else:
         hint = (
             "iperf3 not ready — install with your package manager "
@@ -323,6 +344,17 @@ TEST_PRESETS: list[TestPreset] = [
 ]
 
 
+def _text_box(parent: tk.Misc, **options: object) -> scrolledtext.ScrolledText:
+    box = scrolledtext.ScrolledText(parent, wrap=tk.WORD, **options)
+    if IS_MAC:
+        # The classic scrollbar stays white in dark mode; the ttk one follows it.
+        box.vbar.pack_forget()
+        box.vbar = ttk.Scrollbar(box.frame, command=box.yview)
+        box.vbar.pack(side=tk.RIGHT, fill=tk.Y, before=box._w)  # str(box) names its frame
+        box.configure(yscrollcommand=box.vbar.set)
+    return box
+
+
 class Iperf3GUI(tk.Tk):
     def __init__(self) -> None:
         super().__init__(className="iperf3-gui")
@@ -330,6 +362,16 @@ class Iperf3GUI(tk.Tk):
         if IS_WINDOWS:
             self.minsize(720, 620)
             self.geometry("860x780")
+        elif IS_MAC:
+            # The native Tk look follows light and dark mode by itself.
+            self.minsize(760, 560)
+            self.geometry(f"900x{min(820, self.winfo_screenheight() - 120)}")
+            self.createcommand("tk::mac::Quit", self.destroy)
+            # Tk draws a disabled default button (Run test) white on light grey.
+            ttk.Style(self).map("TButton", foreground=[
+                ("disabled", "#8e8e93"), ("pressed", "white"),
+                ("alternate", "!pressed", "!background", "white"),
+            ])
         else:
             self._setup_linux_look()
 
@@ -437,7 +479,7 @@ class Iperf3GUI(tk.Tk):
                   selectbackground=[("readonly", field)], selectforeground=[("readonly", text)])
 
     def _show_options(self) -> None:
-        """Linux: the fine-tune form has its own window, so the main one fits small screens."""
+        """Linux and Mac: the fine-tune form has its own window, so the main one fits small screens."""
         if self._opts_window is None:
             return
         if self._opts_window.state() == "withdrawn":
@@ -456,6 +498,8 @@ class Iperf3GUI(tk.Tk):
                 label="Uninstall (open Windows Apps settings)",
                 command=self._open_apps_settings_for_uninstall,
             )
+        elif IS_MAC:
+            help_m.add_command(label="Uninstalling on Mac", command=self._help_uninstall_mac)
         else:
             help_m.add_command(
                 label="Uninstalling on Linux",
@@ -490,7 +534,7 @@ class Iperf3GUI(tk.Tk):
         win = tk.Toplevel(self)
         win.title("iperf3 --help")
         win.geometry("720x520")
-        st = scrolledtext.ScrolledText(win, wrap=tk.WORD, font=(MONO_FONT, 9) if IS_WINDOWS else MONO_FONT)
+        st = _text_box(win, font=(MONO_FONT, 9) if IS_WINDOWS else MONO_FONT)
         st.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         st.insert(tk.END, text or "(no output)")
         st.configure(state=tk.DISABLED)
@@ -504,6 +548,12 @@ class Iperf3GUI(tk.Tk):
                 "Open Windows Settings → Apps → Installed apps, find iperf3 GUI, then Uninstall.\n"
                 "(MSI installs register there automatically.)",
             )
+
+    def _help_uninstall_mac(self) -> None:
+        messagebox.showinfo(
+            "Uninstalling on Mac",
+            "Quit the app, then drag “iperf3 GUI” from Applications to the Trash.",
+        )
 
     def _help_uninstall_linux(self) -> None:
         messagebox.showinfo(
@@ -540,6 +590,11 @@ class Iperf3GUI(tk.Tk):
             detail = (
                 'Use “Fetch iperf3” (needs internet), Browse to iperf3.exe, '
                 "or install with:\nwinget install ar51an.iPerf3"
+            )
+        elif IS_MAC:
+            detail = (
+                "Download the app again, install iperf3 with Homebrew (brew install iperf3) and "
+                "reopen this app, or use Browse to pick your iperf3."
             )
         else:
             detail = (
@@ -684,7 +739,9 @@ class Iperf3GUI(tk.Tk):
             self,
             textvariable=self._exe_status_var,
             anchor=tk.W,
-            foreground="#0a6b0a" if self._iperf3_ready else "#8a5a00",
+            # The Mac shades are readable in both light and dark mode.
+            foreground=(("#2a9d3a" if IS_MAC else "#0a6b0a") if self._iperf3_ready
+                        else ("#c77700" if IS_MAC else "#8a5a00")),
         )
         status.pack(fill=tk.X, padx=12, pady=(0, 2))
 
@@ -777,7 +834,7 @@ class Iperf3GUI(tk.Tk):
             textvariable=self.hint_var,
             wraplength=800,
             justify=tk.LEFT,
-            foreground="#333",
+            foreground="" if IS_MAC else "#333",
         ).pack(anchor=tk.W, padx=8, pady=(0, 8))
 
         opts_parent: tk.Misc = self._guided_frame
@@ -883,13 +940,15 @@ class Iperf3GUI(tk.Tk):
             "A leading iperf3 / path is removed if you paste a full line.",
             wraplength=820,
         ).pack(anchor=tk.W, padx=8, pady=(4, 0))
-        self.manual_cmd = scrolledtext.ScrolledText(self._manual_frame, height=6, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
+        self.manual_cmd = _text_box(self._manual_frame, height=6, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.manual_cmd.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
         self.manual_cmd.insert(tk.END, "-c ping.online.net -p 5201 -t 10 -R")
 
         btn_row = ttk.Frame(self)
         btn_row.pack(fill=tk.X, **pad)
-        self.run_btn = ttk.Button(btn_row, text="Run test", command=self._run, style="TButton" if IS_WINDOWS else "Accent.TButton")
+        self.run_btn = ttk.Button(btn_row, text="Run test", command=self._run, style="TButton" if IS_WINDOWS or IS_MAC else "Accent.TButton")
+        if IS_MAC:
+            self.run_btn.configure(default=tk.ACTIVE)
         self.run_btn.pack(side=tk.LEFT, padx=(0, 8))
         self.stop_btn = ttk.Button(btn_row, text="Stop", command=self._stop, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.LEFT)
@@ -897,7 +956,7 @@ class Iperf3GUI(tk.Tk):
 
         out_frame = ttk.LabelFrame(self, text="Results")
         out_frame.pack(fill=tk.BOTH, expand=True, **pad)
-        self.output = scrolledtext.ScrolledText(out_frame, height=14, wrap=tk.WORD, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
+        self.output = _text_box(out_frame, height=14, font=(MONO_FONT, 10) if IS_WINDOWS else MONO_FONT)
         self.output.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._log(f"{self._exe_status_var.get()}\n\n")
@@ -1054,7 +1113,7 @@ class Iperf3GUI(tk.Tk):
         if extra:
             args.extend(_split_args(extra))
 
-        return args
+        return _with_live_output(args)
 
     def _parse_manual_command(self) -> list[str]:
         if self.manual_cmd is None:
@@ -1076,7 +1135,7 @@ class Iperf3GUI(tk.Tk):
         exe = self.exe_var.get().strip()
         if not exe:
             raise ValueError("Set the iperf3 program path above.")
-        return [exe] + parts
+        return _with_live_output([exe] + parts)
 
     def _manual_command_worker(self) -> None:
         last_code = 2
@@ -1322,6 +1381,17 @@ class Iperf3GUI(tk.Tk):
             except OSError:
                 pass
             self._log("\n--- Stop requested ---\n")
+
+    def destroy(self) -> None:
+        """Do not leave iperf3 (for example a waiting server) running after the app closes."""
+        self._run_cancel.set()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        super().destroy()
 
 
 def main() -> None:

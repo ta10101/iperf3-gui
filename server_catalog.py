@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.request
 from collections import Counter
@@ -148,9 +149,19 @@ def _parse_checked(raw: bytes) -> dict[str, list[ServerPreset]]:
     return catalog
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """Python in the Mac app has no certificates of its own; macOS ships them in this file."""
+    system_certs = "/etc/ssl/cert.pem"
+    if sys.platform == "darwin" and os.path.isfile(system_certs):
+        return ssl.create_default_context(cafile=system_certs)
+    return ssl.create_default_context()
+
+
 def cache_path() -> str:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Caches")
     else:
         base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     return os.path.join(base, "iperf3-gui", "servers.json")
@@ -159,7 +170,7 @@ def cache_path() -> str:
 def download_catalog() -> dict[str, list[ServerPreset]]:
     """Fetch the live list and cache it. Raises OSError or ValueError on failure."""
     req = urllib.request.Request(SERVER_LIST_URL, headers={"User-Agent": "iperf3-gui"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=20, context=_ssl_context()) as resp:
         raw = resp.read(MAX_LIST_BYTES + 1)
     if len(raw) > MAX_LIST_BYTES:
         raise ValueError("Server list is unexpectedly large.")
