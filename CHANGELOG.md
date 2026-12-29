@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — 2026-12-28
+## 1.3.0 — 2026-12-29
 
 ### Added
 - **Mac app** (`.dmg`) for Apple silicon and Intel, macOS 11 or newer, with iperf3 3.22.2 included. It follows light and dark mode.
